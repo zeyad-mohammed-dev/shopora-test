@@ -4,7 +4,7 @@
 # cluster in sync with git (prune + selfHeal). The CI update-manifests job bumps
 # image.tag in values-dev.yaml and merges a PR -> ArgoCD rolls the new images.
 #
-# ONE-TIME EDIT: replace OWNER/Shopora below with your real GitHub owner/repo.
+# ONE-TIME EDIT: replace zeyad-mohammed-dev/shopora-test below with your real GitHub owner/repo.
 # ==============================================================================
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -14,7 +14,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/zeyad-mohammed-dev/shopora-test.git # <-- replace OWNER/Shopora
+    repoURL: https://github.com/zeyad-mohammed-dev/shopora-test.git # <-- replace zeyad-mohammed-dev/shopora-test
     targetRevision: main
     path: platform/helm/shopora
     helm:

@@ -40,7 +40,8 @@ if grep -q 'OWNER/Shopora' "$ROOT/platform/gitops/app-of-apps.yaml" "$ROOT/platf
   echo "       Edit both with your real repo URL, commit, push, then re-run." >&2
   exit 1
 fi
-if grep -vE '^[[:space:]]*#' "$ROOT/platform/helm/shopora/values-dev.yaml" | grep -qE 'ACCOUNT|XXXX'; then
+# FIX (SC2337): process substitution instead of `grep -vE ... | grep -qE`
+if grep -qE 'ACCOUNT|XXXX' <(grep -vE '^[[:space:]]*#' "$ROOT/platform/helm/shopora/values-dev.yaml"); then
   echo "ERROR: platform/helm/shopora/values-dev.yaml still has ACCOUNT / XXXX placeholders (fill them from terraform output)." >&2
   exit 1
 fi

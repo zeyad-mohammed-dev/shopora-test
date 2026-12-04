@@ -54,7 +54,8 @@ if [ -z "$ELIGIBLE" ]; then
   warn "could not list Free-tier eligible types (no permission, or not a Free plan account); check the EC2 console"
 else
   echo "  eligible here: $(echo "$ELIGIBLE" | tr '\n' ' ')"
-  if echo "$ELIGIBLE" | grep -qx "$NODE_TYPE"; then ok "$NODE_TYPE is eligible"; else warn "$NODE_TYPE is NOT in the eligible list: change node_instance_types in terraform.tfvars"; fi
+  # FIX (SC2337): here-string instead of `echo "$ELIGIBLE" | grep -qx`
+  if grep -qx "$NODE_TYPE" <<<"$ELIGIBLE"; then ok "$NODE_TYPE is eligible"; else warn "$NODE_TYPE is NOT in the eligible list: change node_instance_types in terraform.tfvars"; fi
 fi
 
 echo "== 3. Availability Zones that offer $NODE_TYPE =="

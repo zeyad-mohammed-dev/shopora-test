@@ -65,7 +65,8 @@ jobs:
           cache: npm
           cache-dependency-path: src/${{ matrix.service }}/package-lock.json
       - run: npm ci
-      - run: npm test
+      - name: Run tests with coverage (c8 -> lcov)
+        run: npx c8@latest --reporter=lcov --reporter=text-summary npm test
         env:
           TEST_DB_URI: mongodb://localhost:27017/shopora-test
           TEST_REDIS_URL: redis://localhost:6379
@@ -73,7 +74,14 @@ jobs:
           NODE_ENV: test
           JWT_SECRET: ci-jwt-secret
           INTERNAL_API_KEY: ci-internal-key
-
+      - name: Fix lcov paths (repo-relative for Sonar)
+        run: sed -i "s|^SF:|SF:src/${{ matrix.service }}/|" coverage/lcov.info
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: src/${{ matrix.service }}/coverage/lcov.info
   # --------------------------------------------------------------------------
   # Go services: checkoutservice + shippingservice (vet + build + test).
   # --------------------------------------------------------------------------
@@ -95,7 +103,17 @@ jobs:
           cache-dependency-path: src/${{ matrix.service }}/go.sum
       - run: go vet ./...
       - run: go build ./...
-      - run: go test ./... -count=1
+      - name: Run tests with coverage
+        run: go test ./... -count=1 -coverprofile=coverage-go.out
+      - name: Show coverage summary
+        if: always()
+        run: go tool cover -func=coverage-go.out
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: src/${{ matrix.service }}/coverage-go.out
 
   # --------------------------------------------------------------------------
   # .NET service: cartservice (restore + build + test).
@@ -113,7 +131,20 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
       - run: dotnet restore
       - run: dotnet build --no-restore --configuration Release
-      - run: dotnet test --no-build --configuration Release --logger "console;verbosity=minimal"
+      - name: Run tests with coverage (opencover)
+        run: |
+          dotnet test --no-build --configuration Release \
+            --logger "console;verbosity=minimal" \
+            --collect:"XPlat Code Coverage" \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+      - name: Flatten opencover report
+        run: find tests/TestResults -name coverage.opencover.xml | head -1 | xargs -I{} cp {} coverage.opencover.xml
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-cartservice
+          path: src/cartservice/coverage.opencover.xml
 
   # --------------------------------------------------------------------------
   # Python services: emailservice + recommendationservice (compile + pytest).
@@ -135,16 +166,47 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Byte-compile (syntax check)
         run: python -m compileall -q .
-      - name: Install deps + run pytest (only if tests are present)
+      - name: Install deps + run pytest with coverage (only if tests are present)
         run: |
           if [ -f requirements.txt ]; then pip install -q -r requirements.txt; fi
           if find . -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
-            pip install -q pytest >/dev/null 2>&1 || true
-            python -m pytest -q
+            pip install -q pytest pytest-cov >/dev/null 2>&1 || true
+            python -m pytest -q --cov=. --cov-report=xml:coverage-python.xml
           else
             echo "no pytest tests found — compile check only"
           fi
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: src/${{ matrix.service }}/coverage-python.xml
 
+# --------------------------------------------------------------------------
+  # Java service: adservice (build + test + jacoco).
+  # --------------------------------------------------------------------------
+  test-java:
+    name: test (adservice · Java)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/adservice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+      - name: Build + test + jacoco
+        run: ./gradlew --no-daemon build jacocoTestReport -x verifyGoogleJavaFormat
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-adservice
+          path: src/adservice/build/reports/jacoco/test/jacocoTestReport.xml
   # --------------------------------------------------------------------------
   # Validate: docker compose config, helm-rendered manifests vs k8s schema
   # (kubeconform), and shellcheck on the runbook scripts (pinned image, not @master).
@@ -211,13 +273,19 @@ jobs:
   sonar:
     name: SonarQube scan
     runs-on: ubuntu-latest
-    needs: [test]
+    needs: [test, test-go, test-dotnet, test-python, test-java]
     if: ${{ vars.ENABLE_SONAR == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - uses: SonarSource/sonarqube-scan-action@v6
+          fetch-depth: 0   # لازم عشان الـ blame / new code detection
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-reports
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
