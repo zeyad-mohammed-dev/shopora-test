@@ -182,7 +182,7 @@ jobs:
         service: [authservice, cartservice, checkoutservice, currencyservice, emailservice, frontend, gateway, ordersservice, paymentservice, productcatalogservice, recommendationservice, searchservice, shippingservice]
     steps:
       - uses: actions/checkout@v4
-      - uses: aquasecurity/trivy-action@0.24.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: src/${{ matrix.service }}
@@ -287,7 +287,7 @@ jobs:
         run: docker build -t "$IMAGE" src/${{ matrix.service }}
       - name: Trivy image scan (block on CRITICAL)
         if: steps.ecr_check.outputs.exists != 'true'
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
           scanners: vuln
