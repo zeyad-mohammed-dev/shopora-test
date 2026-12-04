@@ -14,7 +14,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/OWNER/Shopora.git # <-- replace OWNER/Shopora
+    repoURL: https://github.com/zeyad-mohammed-dev/shopora-test.git # <-- replace OWNER/Shopora
     targetRevision: main
     path: platform/helm/shopora
     helm:
