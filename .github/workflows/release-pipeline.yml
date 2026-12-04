@@ -310,7 +310,6 @@ jobs:
   
   oidc-debug:
     name: Debug OIDC claims
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
