@@ -10,6 +10,11 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
+# npm is only needed to INSTALL dependencies (done above). The app starts with "node", so remove
+# npm from the final image: it ships its own bundled packages (e.g. cross-spawn) that Trivy reports
+# as vulnerabilities, and it is one less tool inside the container.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+
 # 2) then copy the source code (changes often, so it comes after npm ci)
 COPY . .
 
