@@ -1,0 +1,19 @@
+# gp3 EBS StorageClass for the database volumes (MongoDB, PostgreSQL, Redis) and Grafana.
+# EKS has no working storage out of the box: the EBS CSI driver add-on (created by
+# Terraform, infrastructure/ebs-csi.tf) provisions the disks, and this class tells
+# it what kind of disk to create. Applied once by runbooks/cluster-bootstrap.sh.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+# create the disk in the same AZ as the pod that uses it (EBS disks are AZ-bound)
+volumeBindingMode: WaitForFirstConsumer
+# delete the disk when the PVC is deleted (so `terraform destroy` leaves no orphan volumes)
+reclaimPolicy: Delete
+allowVolumeExpansion: true

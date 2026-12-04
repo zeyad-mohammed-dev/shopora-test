@@ -1,0 +1,28 @@
+# ==============================================================================
+# values-dev.yaml — environment overrides for the dev cluster (NON-secret).
+# All values here come from `terraform output` and are safe to commit.
+# ArgoCD applies values.yaml + this file on top.
+#
+# Fill these AFTER `terraform apply` from the Terraform outputs:
+#   image.registry      <- terraform output ecr_repository_urls  (take the prefix, drop the service name)
+#   config.S3_BUCKET    <- terraform output images_bucket_name
+#   irsa role ARN       <- terraform output catalog_s3_role_arn
+#   config.PUBLIC_URL   <- http://<alb-dns>  (after the first deploy: ./runbooks/set-public-url.sh).
+#                          It is also used as FRONTEND_URL by paymentservice, so checkout/mock-pay links
+#                          need it (when empty they point to http://localhost:4200).
+# ==============================================================================
+
+image:
+  # ECR prefix from terraform output ecr_repository_urls (e.g. one of the URLs minus the "/<service>" suffix).
+  registry: "ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/shopora"
+  # Updated automatically by the CI update-manifests job (PR sets this to the commit SHA).
+  tag: "initial"
+
+config:
+  PUBLIC_URL: ""
+  S3_BUCKET: "shopora-dev-images-XXXX" # terraform output images_bucket_name
+  S3_REGION: us-east-1
+
+irsa:
+  catalogAnnotations:
+    "eks.amazonaws.com/role-arn": "arn:aws:iam::ACCOUNT:role/shopora-catalog-s3" # terraform output catalog_s3_role_arn

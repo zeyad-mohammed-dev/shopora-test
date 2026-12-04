@@ -1,0 +1,341 @@
+name: Release pipeline
+
+on:
+  push:
+    branches: [main]
+    # The update-manifests job (and runbooks/gitops-rollback.sh, set-public-url.sh) commit
+    # platform/helm/shopora/values-dev.yaml. That commit MUST NOT start this pipeline
+    # again, otherwise every image-tag PR triggers a new build -> a new PR -> forever,
+    # and a rollback commit would be overwritten by a fresh build.
+    paths-ignore:
+      - "platform/**"
+      - "infrastructure/**"
+      - "runbooks/**"
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: "22"
+  DOTNET_VERSION: "10.0.x"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Unit tests for the 6 Node.js services (with redis + mongo + postgres
+  # sidecars, exactly like the project's existing CI).
+  # --------------------------------------------------------------------------
+  test:
+    name: test (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [authservice, gateway, ordersservice, productcatalogservice, searchservice, paymentservice]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shopora
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orders_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shopora -d orders_test" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: src/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/${{ matrix.service }}/package-lock.json
+      - run: npm ci
+      - run: npm test
+        env:
+          TEST_DB_URI: mongodb://localhost:27017/shopora-test
+          TEST_REDIS_URL: redis://localhost:6379
+          TEST_DATABASE_URL: postgresql://shopora:postgres@localhost:5432/orders_test
+          NODE_ENV: test
+          JWT_SECRET: ci-jwt-secret
+          INTERNAL_API_KEY: ci-internal-key
+
+  # --------------------------------------------------------------------------
+  # Go services: checkoutservice + shippingservice (vet + build + test).
+  # --------------------------------------------------------------------------
+  test-go:
+    name: test (${{ matrix.service }} · Go)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [checkoutservice, shippingservice]
+    defaults:
+      run:
+        working-directory: src/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/${{ matrix.service }}/go.mod
+          cache-dependency-path: src/${{ matrix.service }}/go.sum
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./... -count=1
+
+  # --------------------------------------------------------------------------
+  # .NET service: cartservice (restore + build + test).
+  # --------------------------------------------------------------------------
+  test-dotnet:
+    name: test (cartservice · .NET)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/cartservice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - run: dotnet restore
+      - run: dotnet build --no-restore --configuration Release
+      - run: dotnet test --no-build --configuration Release --logger "console;verbosity=minimal"
+
+  # --------------------------------------------------------------------------
+  # Python services: emailservice + recommendationservice (compile + pytest).
+  # --------------------------------------------------------------------------
+  test-python:
+    name: test (${{ matrix.service }} · Python)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [emailservice, recommendationservice]
+    defaults:
+      run:
+        working-directory: src/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Byte-compile (syntax check)
+        run: python -m compileall -q .
+      - name: Install deps + run pytest (only if tests are present)
+        run: |
+          if [ -f requirements.txt ]; then pip install -q -r requirements.txt; fi
+          if find . -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            pip install -q pytest >/dev/null 2>&1 || true
+            python -m pytest -q
+          else
+            echo "no pytest tests found — compile check only"
+          fi
+
+  # --------------------------------------------------------------------------
+  # Validate: docker compose config, helm-rendered manifests vs k8s schema
+  # (kubeconform), and shellcheck on the runbook scripts (pinned image, not @master).
+  # --------------------------------------------------------------------------
+  validate:
+    name: validate (compose + helm + shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config -q
+      - uses: azure/setup-helm@v4
+      - name: Render Helm chart
+        run: |
+          helm template shopora platform/helm/shopora \
+            --set image.registry=test --set image.tag=v1 > rendered.yaml
+          echo "rendered $(grep -c '^kind:' rendered.yaml) resources"
+      - name: kubeconform (k8s 1.36 schema)
+        run: |
+          docker run --rm -i ghcr.io/yannh/kubeconform:latest \
+            -kubernetes-version 1.36.0 -strict -summary < rendered.yaml
+      - name: shellcheck (pinned koalaman/shellcheck image)
+        run: |
+          find runbooks -name '*.sh' -type f -print0 \
+            | xargs -0 docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable
+  # --------------------------------------------------------------------------
+  # Trivy config scan on every service's Dockerfile (report only, no fail).
+  # --------------------------------------------------------------------------
+  trivy-config:
+    name: trivy Dockerfile (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [authservice, cartservice, checkoutservice, currencyservice, emailservice, frontend, gateway, ordersservice, paymentservice, productcatalogservice, recommendationservice, searchservice, shippingservice]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: config
+          scan-ref: src/${{ matrix.service }}
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+  # --------------------------------------------------------------------------
+  # Gitleaks — scan for leaked secrets in the repo history.
+  # --------------------------------------------------------------------------
+  gitleaks:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # For private repos, also set GITLEAKS_LICENSE.
+
+  # --------------------------------------------------------------------------
+  # SonarQube (optional). Enable by setting repo variable ENABLE_SONAR=true
+  # and secret SONAR_TOKEN. Skipped otherwise so CI never breaks on it.
+  # --------------------------------------------------------------------------
+  sonar:
+    name: SonarQube scan
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: ${{ vars.ENABLE_SONAR == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # --------------------------------------------------------------------------
+  # PR-only: docker build every image (no push). Catches Dockerfile / build
+  # breakage BEFORE merge to main (the ECR push only runs on main).
+  # --------------------------------------------------------------------------
+  build-images:
+    name: docker build (${{ matrix.service }}) — PR
+    needs: [test, test-go, test-dotnet, test-python, validate]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [authservice, cartservice, checkoutservice, currencyservice, emailservice, frontend, gateway, ordersservice, paymentservice, productcatalogservice, recommendationservice, searchservice, shippingservice]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ${{ matrix.service }}:pr src/${{ matrix.service }}
+
+  # --------------------------------------------------------------------------
+  # Build + scan + push to ECR (keyless via OIDC). Only on push to main.
+  # One ECR repo per service; tag = short commit SHA. ECR tags are IMMUTABLE, so
+  # a re-run of the job for the same SHA is skipped (the tag already exists).
+  # --------------------------------------------------------------------------
+  build-scan-push:
+    name: build/scan/push (${{ matrix.service }})
+    needs: [test, test-go, test-dotnet, test-python, validate, gitleaks]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [authservice, cartservice, checkoutservice, currencyservice, emailservice, frontend, gateway, ordersservice, paymentservice, productcatalogservice, recommendationservice, searchservice, shippingservice]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC, keyless)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Short SHA
+        id: tag
+        run: echo "value=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Check if image already exists (ECR tags are IMMUTABLE)
+        id: ecr_check
+        run: |
+          if aws ecr describe-images \
+              --repository-name "shopora/${{ matrix.service }}" \
+              --region ${{ vars.AWS_REGION }} \
+              --image-ids imageTag="${{ steps.tag.outputs.value }}" \
+              --query 'imageDetails[0].imageTags' --output text 2>/dev/null | grep -q .; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "shopora/${{ matrix.service }}:${{ steps.tag.outputs.value }} already in ECR (IMMUTABLE) — skipping build/push."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set image
+        if: steps.ecr_check.outputs.exists != 'true'
+        run: echo "IMAGE=${{ vars.ECR_REGISTRY }}/${{ matrix.service }}:${{ steps.tag.outputs.value }}" >> "$GITHUB_ENV"
+      - name: Build
+        if: steps.ecr_check.outputs.exists != 'true'
+        run: docker build -t "$IMAGE" src/${{ matrix.service }}
+      - name: Trivy image scan (block on CRITICAL)
+        if: steps.ecr_check.outputs.exists != 'true'
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+      - name: Push to ECR
+        if: steps.ecr_check.outputs.exists != 'true'
+        run: docker push "$IMAGE"
+
+  # --------------------------------------------------------------------------
+  # Bump image.tag in platform/helm/shopora/values-dev.yaml and open + auto-merge a PR.
+  # ArgoCD picks up the merge and rolls the new images. The PR only touches a file
+  # under platform/helm/**, which is in paths-ignore, so the merge does NOT re-trigger
+  # this pipeline (no infinite loop).
+  # --------------------------------------------------------------------------
+  update-manifests:
+    name: update image tag (GitOps)
+    needs: [build-scan-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.PAT_TOKEN }}
+      - name: Short SHA
+        id: tag
+        run: echo "value=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Install yq
+        run: |
+          wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          chmod +x /usr/local/bin/yq
+      - name: Update image.tag in values-dev.yaml
+        run: yq -i '.image.tag = "${{ steps.tag.outputs.value }}"' platform/helm/shopora/values-dev.yaml
+      - id: cpr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.PAT_TOKEN }}
+          base: main
+          branch: ci/update-image-tag
+          commit-message: "ci: update image.tag to ${{ steps.tag.outputs.value }}"
+          title: "ci: update image.tag to ${{ steps.tag.outputs.value }}"
+      - name: Auto-merge
+        if: steps.cpr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: gh pr merge ${{ steps.cpr.outputs.pull-request-number }} --squash --repo ${{ github.repository }}

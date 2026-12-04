@@ -1,0 +1,88 @@
+name: Infrastructure pipeline
+
+# Run it by hand: Actions -> Infrastructure pipeline -> Run workflow (from main).
+#   plan   = terraform plan only (safe)
+#   apply  = plan, then apply AFTER an approval (GitHub Environment "deploy")
+#
+# There is deliberately NO "destroy" here: the Terraform role is created by this very
+# Terraform code, so a destroy run would delete its own credentials half way, and the
+# cluster must first be emptied with runbooks/pre-destroy.sh (ALB, EBS disks).
+# Destroy locally:  ./runbooks/pre-destroy.sh && cd infrastructure && terraform destroy
+#
+# Keyless: GitHub OIDC -> the github-terraform IAM role (infrastructure/github-oidc.tf).
+# That role only trusts the main branch and the "deploy" Environment.
+# FIRST apply must be done from your laptop: the role does not exist yet.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action"
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    name: terraform plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Configure AWS credentials (OIDC, keyless)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TF_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Terraform fmt
+        working-directory: infrastructure
+        run: terraform fmt -check -recursive
+      - name: Terraform init
+        working-directory: infrastructure
+        run: terraform init -input=false
+      - name: Terraform validate
+        working-directory: infrastructure
+        run: terraform validate
+      # terraform.tfvars is git-ignored (it holds your own ARNs), so the pipeline gets the
+      # required values from GitHub repo variables:  TF_VAR_github_org_repo, TF_VAR_cluster_admin_arns
+      - name: Terraform plan
+        working-directory: infrastructure
+        env:
+          TF_VAR_github_org_repo: ${{ github.repository }}
+          TF_VAR_cluster_admin_arns: ${{ vars.TF_CLUSTER_ADMIN_ARNS }}
+        run: terraform plan -input=false
+
+  apply:
+    name: terraform apply (needs approval)
+    needs: [plan]
+    if: inputs.action == 'apply'
+    runs-on: ubuntu-latest
+    # Create this Environment (Settings -> Environments -> deploy) and add yourself as a
+    # required reviewer. Its name must match var.github_infra_environment (default "deploy").
+    environment: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Configure AWS credentials (OIDC, keyless)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TF_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Terraform init
+        working-directory: infrastructure
+        run: terraform init -input=false
+      - name: Terraform apply
+        working-directory: infrastructure
+        env:
+          TF_VAR_github_org_repo: ${{ github.repository }}
+          TF_VAR_cluster_admin_arns: ${{ vars.TF_CLUSTER_ADMIN_ARNS }}
+        run: terraform apply -auto-approve -input=false

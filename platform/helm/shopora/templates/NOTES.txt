@@ -1,0 +1,26 @@
+Shopora has been deployed to namespace {{ .Values.global.namespace }}.
+
+Next steps:
+
+1. Create the shopora-secrets Secret ONCE (out of band, keeps secrets out of git):
+   cp secrets.example.env secrets.env   # then edit secrets.env
+   kubectl create secret generic shopora-secrets \
+     --from-env-file=secrets.env -n {{ .Values.global.namespace }}
+
+2. Make sure the AWS Load Balancer Controller is installed (className=alb)
+   and that metrics-server is present (for the HPAs).
+
+3. Get the public URL (the ALB DNS name the controller provisions):
+   kubectl get ingress -n {{ .Values.global.namespace }}
+
+4. Wait for everything to roll out:
+   kubectl rollout status deployment/gateway -n {{ .Values.global.namespace }}
+
+5. Smoke test:
+   curl -s http://<alb-dns>/api/categories | head
+
+Once the URL exists, run ./runbooks/set-public-url.sh so checkout / mock-pay links use it (FRONTEND_URL).
+
+Databases (Mongo / PostgreSQL / Redis) run in-cluster as StatefulSets with PVCs.
+Image registry/tag are read from values-dev.yaml (set from terraform outputs;
+the CI update-manifests job updates image.tag on every merge to main).

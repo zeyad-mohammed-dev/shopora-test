@@ -1,0 +1,9 @@
+# Settings for "actionlint" (a checker for GitHub Actions workflow files).
+#
+# The old k3s CI deployed via a self-hosted runner labelled "shopora-k8s"
+# (Ansible-installed on the k3s node), so the original version of this file
+# declared that label so actionlint would not warn about an "unknown" runner.
+#
+# The EKS CI runs entirely on GitHub-hosted "ubuntu-latest" runners, which
+# actionlint recognises natively, so there is no custom runner label to declare
+# and no configuration needed here. This file is intentionally near-empty.

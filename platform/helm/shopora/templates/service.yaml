@@ -1,0 +1,36 @@
+{{- range $name, $svc := $.Values.services -}}
+{{- if (default true $svc.enabled) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $name }}
+    part-of: shopora
+    {{- if $svc.metrics }}
+    metrics: "true"
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: {{ default "ClusterIP" $svc.serviceType }}
+  selector:
+    app: {{ $name }}
+  ports:
+    {{- if $svc.grpcPort }}
+    # dual-port service: gRPC + HTTP (e.g. productcatalogservice, paymentservice)
+    - name: grpc
+      port: {{ $svc.grpcPort }}
+      targetPort: grpc
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+    {{- else }}
+    - name: {{ if eq $svc.probe.type "http" }}http{{ else }}grpc{{ end }}
+      port: {{ $svc.port }}
+      targetPort: {{ if eq $svc.probe.type "http" }}http{{ else }}grpc{{ end }}
+    {{- end }}
+{{- end }}
+{{- end }}

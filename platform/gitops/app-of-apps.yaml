@@ -1,0 +1,31 @@
+# ==============================================================================
+# ArgoCD root Application (app-of-apps).
+# Points at platform/gitops/apps/ in this repo and recursively applies every *.yml there.
+# Each child Application (e.g. apps/shopora.yml) deploys one piece of the system.
+#
+# ONE-TIME EDIT: replace OWNER/Shopora below with your real GitHub owner/repo
+# (e.g. your-user/Shopora), then commit. ArgoCD reads this file from git.
+# ==============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-app
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/Shopora.git # <-- replace OWNER/Shopora
+    targetRevision: main
+    path: platform/gitops/apps
+    directory:
+      recurse: true
+      include: "*.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

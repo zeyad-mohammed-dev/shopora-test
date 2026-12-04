@@ -1,0 +1,72 @@
+# ==============================================================================
+# Root .gitignore for Shopora (EKS edition). Replaces the old one.
+# ==============================================================================
+
+# --- OS / editor ---
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+.vs/
+.eclipse.buildship.core.prefs
+.project
+*.iml
+*.ipr
+*.iws
+
+# --- language build artefacts ---
+node_modules/
+dist/
+.angular/
+.venv/
+*.pyc
+__pycache__/
+.gradle/
+build/
+bin/
+obj/
+pkg/
+vendor/
+gha-creds-*.json
+
+# --- local env / secrets (NEVER commit) ---
+.env
+.env.*
+!.env.example
+**/secrets.env
+platform/helm/**/secrets.env
+*.pem
+*.key
+
+# --- accidentally-committed data files ---
+# Redis dump files (e.g. src/searchservice/dump.rdb) — never commit.
+# NOTE: gitignore has NO inline trailing comments; an inline "# ..." after a
+# pattern turns the whole line into a literal pattern that matches nothing.
+# (The previous "*.rdb  # ..." line was therefore silently broken.)
+*.rdb
+uploads/
+
+# --- Terraform (infrastructure/) ---
+# State, the tfvars secrets, and the provider plugin dir are local-only.
+# The lock file (infrastructure/.terraform.lock.hcl) is COMMITTED on purpose —
+# it pins provider versions and must be tracked for reproducible applies.
+infrastructure/.terraform/
+infrastructure/*.tfstate
+infrastructure/*.tfstate.*
+infrastructure/terraform.tfvars
+infrastructure/override.tf
+infrastructure/override.tf.json
+
+# --- Helm / rendered / generated ---
+platform/helm/shopora/secrets.env
+rendered.yaml
+*.rendered.yaml
+
+# --- k3s-era leftovers (kept ignored in case they still exist locally) ---
+.terraform/*
+*.tfstate*
+.kubernetes-manifests-*/
+.skaffold-*.yaml
+Dockerfile.pip
+release/wi-kubernetes-manifests.yaml

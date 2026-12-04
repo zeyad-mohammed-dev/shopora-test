@@ -1,0 +1,82 @@
+{{- range $name, $svc := $.Values.services -}}
+{{- if (default true $svc.enabled) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $name }}
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  {{- if and $.Values.autoscaling.enabled $svc.hpa }}
+  # replicas managed by the HPA
+  {{- else }}
+  replicas: {{ default 1 $svc.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        part-of: shopora
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      {{- if $svc.irsa }}
+      serviceAccountName: {{ $name }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "shopora.image" (dict "root" $ "name" $name) | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: {{ if eq $svc.probe.type "http" }}http{{ else }}grpc{{ end }}
+              containerPort: {{ $svc.port }}
+            {{- if $svc.grpcPort }}
+            - name: grpc
+              containerPort: {{ $svc.grpcPort }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: shopora-config
+            {{- if $svc.secretEnv }}
+            - secretRef:
+                name: {{ $.Values.secrets.existingSecret }}
+            {{- end }}
+          {{- with $svc.env }}
+          env:
+            {{- range $k, $v := . }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          {{- end }}
+          readinessProbe:
+            {{- include "shopora.probe" (dict "type" $svc.probe.type "path" $svc.probe.path "port" $svc.port) | nindent 12 }}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            {{- include "shopora.probe" (dict "type" $svc.probe.type "path" $svc.probe.path "port" $svc.port) | nindent 12 }}
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            {{- toYaml (default $.Values.defaultResources $svc.resources) | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}
+{{- end }}

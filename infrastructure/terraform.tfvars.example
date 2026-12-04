@@ -1,0 +1,30 @@
+# ==============================================================================
+# terraform.tfvars — copy to terraform.tfvars and fill in your values
+# ==============================================================================
+
+aws_region   = "us-east-1"
+project_name = "shopora"
+environment  = "dev"
+
+# --- networking --------------------------------------------------------------
+# vpc_cidr            = "10.0.0.0/16"
+# availability_zones  = ["us-east-1a", "us-east-1b", "us-east-1c"]
+# nat_gateway_count   = 1        # set to 3 for one-NAT-per-AZ (HA)
+
+# --- EKS ---------------------------------------------------------------------
+# cluster_version     = "1.36"   # standard-supported on EKS as of 2026; see https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html
+# node_instance_types = ["m7i-flex.large"]   # Free-plan eligible, 8 GiB, 29 pods/node
+# desired_size        = 2
+# min_size            = 1
+# max_size            = 2   # a new account usually has a 5 vCPU quota: 2 nodes x 2 vCPU
+# Restrict the API server to your IP for prod, e.g. ["203.0.113.10/32"]:
+# cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
+
+# --- REQUIRED: your GitHub repo (owner/name) for keyless OIDC ----------------
+# This is the ONLY value you must set before `terraform apply`.
+github_org_repo = "your-github-user/Shopora"
+
+# --- REQUIRED: who may run kubectl on the cluster (cluster-admin) -------------
+# Your own IAM user ARN:  aws sts get-caller-identity --query Arn --output text
+# (For a role, use the role ARN without its path.)
+cluster_admin_arns = ["arn:aws:iam::123456789012:user/your-iam-user"]

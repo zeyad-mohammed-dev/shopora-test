@@ -1,0 +1,32 @@
+# ==============================================================================
+# Shopora Application — deploys the Helm chart with auto-sync.
+# ArgoCD renders platform/helm/shopora using values.yaml + values-dev.yaml and keeps the
+# cluster in sync with git (prune + selfHeal). The CI update-manifests job bumps
+# image.tag in values-dev.yaml and merges a PR -> ArgoCD rolls the new images.
+#
+# ONE-TIME EDIT: replace OWNER/Shopora below with your real GitHub owner/repo.
+# ==============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopora
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/Shopora.git # <-- replace OWNER/Shopora
+    targetRevision: main
+    path: platform/helm/shopora
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-dev.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopora
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,94 @@
+{{- if .Values.postgres.enabled -}}
+{{- $ns := .Values.global.namespace -}}
+{{- $cfg := .Values.postgres -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ $ns }}
+  labels:
+    app: postgres
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: {{ $cfg.port }}
+      targetPort: {{ $cfg.port }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ $ns }}
+  labels:
+    app: postgres
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: {{ $cfg.image }}
+          ports:
+            - containerPort: {{ $cfg.port }}
+          env:
+            - name: POSTGRES_USER
+              value: {{ $cfg.username | quote }}
+            - name: POSTGRES_DB
+              value: {{ $cfg.database | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.existingSecret }}
+                  key: POSTGRES_PASSWORD
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ $cfg.username | quote }}, "-d", {{ $cfg.database | quote }}]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ $cfg.username | quote }}, "-d", {{ $cfg.database | quote }}]
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            {{- toYaml $cfg.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $.Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $cfg.storage }}
+{{- end -}}
+{{/* POSTGRES_PASSWORD and the matching DATABASE_URL (used by ordersservice)
+     live in the shopora-secrets Secret. Create it once (see secrets.example.env)
+     with both set consistently, e.g.:
+       POSTGRES_PASSWORD=shoporapw
+       DATABASE_URL=postgresql://shopora:shoporapw@postgres:5432/orders */}}

@@ -1,0 +1,24 @@
+# Generic .dockerignore for the Node.js services.
+# Copy this file into the services that don't have one yet:
+#   src/authservice/.dockerignore
+#   src/paymentservice/.dockerignore
+# (checkoutservice is Go and doesn't need node_modules exclusion, but a copy
+#  there doesn't hurt.)
+#
+# Why: without .dockerignore, `docker build` sends node_modules, tests, .env,
+# logs etc. into the build context -> bigger context, slower builds, and a risk
+# of copying local secrets/node_modules into the image.
+
+node_modules
+npm-debug.log*
+**/.env
+**/.env.*
+!**/.env.example
+uploads
+tests
+Dockerfile
+.dockerignore
+nodemon.json
+*.log
+.git
+.gitignore

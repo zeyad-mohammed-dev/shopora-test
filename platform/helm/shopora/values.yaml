@@ -1,0 +1,191 @@
+# ==============================================================================
+# Shopora Helm chart — default values (non-secret). Override per-env in
+# values-dev.yaml (registry, tag, S3 bucket, IRSA role ARN, PUBLIC_URL).
+# ==============================================================================
+
+global:
+  namespace: shopora
+
+# Image: <registry>/<name>:<tag>  — registry+tag are empty here on purpose;
+# they MUST be set in values-dev.yaml (registry from terraform output, tag from CI).
+image:
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# shopora-config ConfigMap: every inter-service address + shared options.
+# Service DNS names are fixed by the chart, so these are constants; only
+# PUBLIC_URL / S3_BUCKET are filled in values-dev.yaml.
+config:
+  STORE_CURRENCY: EGP
+  PAYMENT_PROVIDER: mock
+  STORAGE_DRIVER: s3
+  DATABASE_SSL: "false" # in-cluster postgres -> no SSL (set "true" only for RDS)
+  DISABLE_PROFILER: "1"
+  DISABLE_TRACING: "1"
+  PUBLIC_URL: ""   # http://<alb-dns>. Also becomes FRONTEND_URL for paymentservice. Set it with runbooks/set-public-url.sh after the first deploy.
+  S3_BUCKET: ""    # set in values-dev.yaml (terraform output images_bucket_name)
+  S3_REGION: us-east-1
+
+# Storage class of the database volumes (EBS, created by runbooks/cluster-bootstrap.sh).
+# Leave "" to use the cluster default.
+persistence:
+  storageClass: gp3
+
+# shopora-secrets Secret.
+# Default: create=false -> create it ONCE, out of band (kubectl create secret
+# --from-env-file, see secrets.example.env). This keeps secrets out of git and
+# is ArgoCD-friendly (ArgoCD never touches the secret). Set create=true + data
+# only if you want the chart to manage it.
+secrets:
+  create: false
+  existingSecret: shopora-secrets
+  data: {}
+
+# IRSA: the productcatalogservice ServiceAccount is annotated with the S3 role
+# ARN (terraform output catalog_s3_role_arn). Set in values-dev.yaml.
+irsa:
+  catalogAnnotations: {}
+
+# ---- Databases: all in-cluster as StatefulSet + PVC (project decision) -------
+mongo:
+  enabled: true
+  image: mongo:7
+  port: 27017
+  storage: 5Gi
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 768Mi}}
+
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  port: 5432
+  username: shopora
+  database: orders
+  storage: 2Gi
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+
+redis:
+  enabled: true
+  image: redis:7-alpine
+  port: 6379
+  storage: 1Gi
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+
+# ---- Ingress: AWS ALB. Single backend -> frontend (nginx does all path routing:
+# / -> SPA, /api/ -> gateway, /api/payments/webhook -> paymentservice, /uploads/ -> gateway).
+ingress:
+  enabled: true
+  className: alb
+  host: "" # leave empty -> ALB auto-generates a DNS name
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+
+autoscaling:
+  enabled: true
+  targetCPUUtilizationPercentage: 60
+
+defaultResources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {cpu: 500m, memory: 384Mi}
+
+# ---- the 13 services ---------------------------------------------------------
+# probe: {type: http|tcp, path: ...}; http -> httpGet, tcp -> tcpSocket.
+# secretEnv: true -> envFrom shopora-secrets (only the services that read secrets).
+# metrics: true -> Service labelled metrics:"true" (scraped by the ServiceMonitor).
+# irsa: true -> a ServiceAccount (with the S3 role annotation) is created for it.
+# hpa: {min,max} -> HPA created (metrics-server must be present on the cluster).
+services:
+  frontend:
+    port: 8080
+    probe: {type: http, path: /}
+    hpa: {min: 1, max: 3}
+    resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {cpu: 200m, memory: 128Mi}}
+
+  gateway:
+    port: 8080
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    hpa: {min: 1, max: 4}
+    env: {PORT: "8080"}
+
+  authservice:
+    port: 8080
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    hpa: {min: 1, max: 3}
+    env: {PORT: "8080", DB_URI: "mongodb://mongo:27017/shopora-auth"}
+
+  ordersservice:
+    port: 8080
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    hpa: {min: 1, max: 3}
+    env: {PORT: "8080"}
+
+  productcatalogservice:
+    port: 8080          # http port (probe + REST + /uploads static)
+    grpcPort: 3550      # gRPC port (called by checkout/recommendation)
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    irsa: true
+    hpa: {min: 1, max: 3}
+    env:
+      PORT: "3550"
+      HTTP_PORT: "8080"
+      DB_URI: "mongodb://mongo:27017/shopora-catalog"
+
+  searchservice:
+    port: 8080
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    env: {PORT: "8080", DB_URI: "mongodb://mongo:27017/shopora-search"}
+
+  paymentservice:
+    port: 8080          # http port (probe + REST + Stripe webhook receiver)
+    grpcPort: 50051     # gRPC port (called by checkout)
+    probe: {type: http, path: /health}
+    secretEnv: true
+    metrics: true
+    env: {PORT: "50051", HTTP_PORT: "8080"}
+
+  cartservice:
+    port: 7070
+    probe: {type: tcp}
+    resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 384Mi}}
+
+  checkoutservice:
+    port: 5050
+    probe: {type: tcp}
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+    env: {PORT: "5050"}
+
+  currencyservice:
+    port: 7000
+    probe: {type: tcp}
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+    env: {PORT: "7000"}
+
+  emailservice:
+    port: 8080
+    probe: {type: tcp}
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+    env: {PORT: "8080"}
+
+  recommendationservice:
+    port: 8080
+    probe: {type: tcp}
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+    env: {PORT: "8080"}
+
+  shippingservice:
+    port: 50051
+    probe: {type: tcp}
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 300m, memory: 256Mi}}
+    env: {PORT: "50051"}

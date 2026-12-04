@@ -1,0 +1,48 @@
+{{- $ns := .Values.global.namespace -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shopora-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "shopora.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  # shared options
+  STORE_CURRENCY: {{ .Values.config.STORE_CURRENCY | quote }}
+  PAYMENT_PROVIDER: {{ .Values.config.PAYMENT_PROVIDER | quote }}
+  STORAGE_DRIVER: {{ .Values.config.STORAGE_DRIVER | quote }}
+  DATABASE_SSL: {{ .Values.config.DATABASE_SSL | quote }}
+  DISABLE_PROFILER: {{ .Values.config.DISABLE_PROFILER | quote }}
+  DISABLE_TRACING: {{ .Values.config.DISABLE_TRACING | quote }}
+  PUBLIC_URL: {{ .Values.config.PUBLIC_URL | quote }}
+  # FRONTEND_URL is read by the paymentservice (Stripe success/cancel redirects).
+  # It mirrors PUBLIC_URL (the ALB address); set PUBLIC_URL in values-dev.yaml
+  # after the first deploy and both propagate together via this ConfigMap + envFrom.
+  FRONTEND_URL: {{ .Values.config.PUBLIC_URL | quote }}
+  S3_BUCKET: {{ .Values.config.S3_BUCKET | quote }}
+  S3_REGION: {{ .Values.config.S3_REGION | quote }}
+
+  # REST inter-service URLs (gateway uses these to proxy)
+  AUTH_SERVICE_URL: "http://authservice:8080"
+  CATALOG_SERVICE_URL: "http://productcatalogservice:8080"
+  SEARCH_SERVICE_URL: "http://searchservice:8080"
+  ORDERS_SERVICE_URL: "http://ordersservice:8080"
+  PAYMENT_SERVICE_URL: "http://paymentservice:8080"
+  PAID_CALLBACK_URL: "http://gateway:8080/internal/payments/paid"
+
+  # gRPC inter-service addresses (host:port -> in-cluster Service DNS)
+  CART_SERVICE_ADDR: "cartservice:7070"
+  CHECKOUT_SERVICE_ADDR: "checkoutservice:5050"
+  SHIPPING_SERVICE_ADDR: "shippingservice:50051"
+  CURRENCY_SERVICE_ADDR: "currencyservice:7000"
+  RECOMMENDATION_SERVICE_ADDR: "recommendationservice:8080"
+  PRODUCT_CATALOG_SERVICE_ADDR: "productcatalogservice:3550"
+  PAYMENT_SERVICE_ADDR: "paymentservice:50051"
+  EMAIL_SERVICE_ADDR: "emailservice:8080"
+  ORDERS_SERVICE_ADDR: "ordersservice:8080"
+
+  # Redis (in-cluster, no auth)
+  REDIS_URL: "redis://redis:6379"
+  REDIS_ADDR: "redis:6379"

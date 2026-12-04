@@ -1,0 +1,79 @@
+{{- if .Values.mongo.enabled -}}
+{{- $ns := .Values.global.namespace -}}
+{{- $cfg := .Values.mongo -}}
+# Headless Service (required by StatefulSet for stable identity; for replicas=1
+# the DNS name `mongo` resolves to the single pod IP).
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+  namespace: {{ $ns }}
+  labels:
+    app: mongo
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  clusterIP: None
+  selector:
+    app: mongo
+  ports:
+    - name: mongo
+      port: {{ $cfg.port }}
+      targetPort: {{ $cfg.port }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+  namespace: {{ $ns }}
+  labels:
+    app: mongo
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: mongo
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongo
+  template:
+    metadata:
+      labels:
+        app: mongo
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: mongo
+          image: {{ $cfg.image }}
+          ports:
+            - containerPort: {{ $cfg.port }}
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            {{- toYaml $cfg.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $.Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $cfg.storage }}
+{{- end -}}

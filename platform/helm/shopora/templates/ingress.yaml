@@ -1,0 +1,38 @@
+{{- if .Values.ingress.enabled -}}
+{{- $ns := .Values.global.namespace -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shopora
+  namespace: {{ $ns }}
+  labels:
+    part-of: shopora
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    {{- range $k, $v := .Values.ingress.annotations }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - {{ if .Values.ingress.host }}host: {{ .Values.ingress.host | quote }}{{ end }}
+      http:
+        paths:
+          # Single backend -> frontend. The frontend nginx does ALL path routing:
+          #   /                     -> Angular SPA
+          #   /api/                 -> gateway:8080
+          #   /api/payments/webhook -> paymentservice:8080  (exact match, before /api/)
+          #   /uploads/             -> gateway:8080
+          # So the ALB only needs one rule. (Rebuilt path rules in the ALB would
+          # duplicate logic nginx already implements and tested.)
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: {{ .Values.services.frontend.port }}
+{{- end }}
+{{/* Requires the AWS Load Balancer Controller (installed in M2 via Helm, using
+     the alb_controller IAM role from terraform irsa.tf). The controller watches
+     for Ingress with className=alb and provisions the ALB automatically. */}}

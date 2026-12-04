@@ -1,0 +1,3 @@
+# Trivy ignore file — list CVE IDs (one per line) to exclude from the image scan.
+# Leave empty unless you have reviewed and accepted a specific CVE.
+# (Do NOT put future or unverified CVEs here — only ones you have triaged.)
