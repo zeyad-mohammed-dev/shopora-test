@@ -16,13 +16,11 @@ image:
   # ECR prefix from terraform output ecr_repository_urls (e.g. one of the URLs minus the "/<service>" suffix).
   registry: "217777497795.dkr.ecr.us-east-1.amazonaws.com/shopora"
   # Updated automatically by the CI update-manifests job (PR sets this to the commit SHA).
-  tag: "initial"
-
+  tag: "410cf3b"
 config:
   PUBLIC_URL: "http://k8s-shopora-shopora-3b6c113a6a-2032960737.us-east-1.elb.amazonaws.com"
   S3_BUCKET: "shopora-dev-images-a65d8529" # terraform output images_bucket_name
   S3_REGION: us-east-1
-
 irsa:
   catalogAnnotations:
     "eks.amazonaws.com/role-arn": "arn:aws:iam::217777497795:role/shopora-catalog-s3" # terraform output catalog_s3_role_arn
