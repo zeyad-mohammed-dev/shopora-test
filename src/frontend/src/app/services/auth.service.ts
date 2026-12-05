@@ -54,12 +54,27 @@ export class AuthService {
     );
   }
 
-  private saveSession(data: { token: string; user: any }) {
-    localStorage.setItem('token', data.token);
-    this.setUser(data.user);
-    // the cart the visitor filled before logging in moves to the account
-    this.cartService.mergeGuestCart().subscribe({ error: () => this.cartService.refreshCount() });
+  // private saveSession(data: { token: string; user: any }) {
+  //   localStorage.setItem('token', data.token);
+  //   this.setUser(data.user);
+  //   // the cart the visitor filled before logging in moves to the account
+  //   this.cartService.mergeGuestCart().subscribe({ error: () => this.cartService.refreshCount() });
+  // }
+
+
+private saveSession(data: { token: string; user: any }) {
+  localStorage.setItem('token', data.token);
+  this.setUser(data.user);
+
+  try {
+    this.cartService.mergeGuestCart().subscribe({
+      error: () => this.cartService.refreshCount(),
+    });
+  } catch (error) {
+    console.warn('Guest cart merge failed:', error);
   }
+}
+
 
   setUser(user: any) {
     localStorage.setItem('user', JSON.stringify(user));

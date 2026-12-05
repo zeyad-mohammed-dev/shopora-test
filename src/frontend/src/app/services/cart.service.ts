@@ -12,14 +12,47 @@ export class CartService {
   constructor(private http: HttpClient) {}
 
   // a visitor without an account keeps the cart under this id
-  get guestId(): string {
-    let id = localStorage.getItem('guestId');
-    if (!id) {
+  // get guestId(): string {
+  //   let id = localStorage.getItem('guestId');
+  //   if (!id) {
+  //     id = crypto.randomUUID();
+  //     localStorage.setItem('guestId', id);
+  //   }
+  //   return id;
+  // }
+
+
+get guestId(): string {
+  let id = localStorage.getItem('guestId');
+
+  if (!id) {
+    if (typeof crypto.randomUUID === 'function') {
       id = crypto.randomUUID();
-      localStorage.setItem('guestId', id);
+    } else {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+      const hex = Array.from(bytes, (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join('');
+
+      id = [
+        hex.slice(0, 8),
+        hex.slice(8, 12),
+        hex.slice(12, 16),
+        hex.slice(16, 20),
+        hex.slice(20),
+      ].join('-');
     }
-    return id;
+
+    localStorage.setItem('guestId', id);
   }
+
+  return id;
+}
+
 
   getCart(): Observable<any> {
     return this.http.get<any>(this.apiUrl).pipe(tap((res) => this.countSubject.next(res.data.cart.itemsCount)));
